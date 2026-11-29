@@ -872,7 +872,7 @@
           <div class="topics-title"><span>Type a topic <span class="new-pill">New</span></span></div>
           <div class="tt-box">
             <form class="tt-form" data-nodrag autocomplete="off">
-              <label class="tt-input">${ic('search')}<input type="text" placeholder="Add a topic, like “ramen” or “NYC”" enterkeyhint="done" maxlength="40"></label>
+              <label class="tt-input">${ic('search')}<input type="text" placeholder="Add a topic, like “pizza” or “NYC”" enterkeyhint="done" maxlength="40"></label>
               <button type="submit" class="tt-go">Add</button>
             </form>
             <p class="tt-msg">${TT_MSG}</p>
@@ -1029,7 +1029,7 @@
   /* =========================================================
      Type a topic: each one becomes its own slider row
      ========================================================= */
-  const TT_CHIPS = ['ramen', 'memes', 'NYC', 'pizza', 'Tokyo', 'dogs', 'boxing'];
+  const TT_CHIPS = ['memes', 'NYC', 'pizza', 'Tokyo', 'dogs', 'boxing'];
   const TT_MAX = 5;
   const TT_MSG = 'Add your own topics. Each one gets its own slider below, so you choose how much of it you see.';
   const sameQ = (a, b) => a.toLowerCase() === b.toLowerCase();

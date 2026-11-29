@@ -23,9 +23,9 @@
 
 | Do this | Say this |
 |---|---|
-| In **Type a topic**, tap **ramen**, then type **NYC** and tap Add | "Six categories are too broad. Type anything you're into, and it becomes its own slider." |
-| Drag **ramen** to **Much more**, leave **NYC** on More, tap **Save** | "Search gives you one topic at a time. Here you mix several, and decide how much of each. It still feels like your For You, not a search page." |
-| Swipe a few, then open the demo panel (`D`) | "Ramen and NYC now show up in the mix alongside everything else." |
+| In **Type a topic**, type **ramen** and tap Add, then type **sunflowers** and tap Add | "Six categories are too broad. Type anything you're into, and it becomes its own slider." |
+| Drag **ramen** to **Much more**, leave **sunflowers** on More, slide **Fitness** up to More, tap **Save** | "Search gives you one topic at a time. Here you mix several, and decide how much of each. It still feels like your For You, not a search page." |
+| Swipe a few, then open the demo panel (`D`) | "Ramen, sunflowers and fitness now show up in the mix alongside everything else." |
 | Inbox → open **maddie🌸**'s chat → tap the cat video she sent | "This is Friend Shield. One video a friend sends shouldn't hijack your feed, so it's ignored by default." |
 | Double-tap to like it. The banner flips to **Counts now** | "If you actually engage (like, rewatch or search for more), then it counts." |
 | Open the demo panel | "The log shows every signal: what counted, what was ignored, and why." |
