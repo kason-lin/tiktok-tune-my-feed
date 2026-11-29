@@ -98,7 +98,7 @@
     penalty: store.get('penalty', {}),
     flags: Object.assign({ coachShown: false, tuneUsed: false }, store.get('flags', {})),
     lastMix: store.get('lastMix', null),
-    focus: store.get('focus', null),            // Type a topic: { q, ids, exact }
+    custom: store.get('custom', []),            // Type a topic: [{ q, ids, exact, related, level }]
     boost: store.get('boost', {}),              // per-topic multipliers from share / friend signals
     friendShield: store.get('friendShield', true),
     signals: store.get('signals', []),          // recent signal log for the demo panel
@@ -116,7 +116,7 @@
     prefs: () => store.set('prefs', S.prefs),
     penalty: () => store.set('penalty', S.penalty),
     flags: () => store.set('flags', S.flags),
-    focus: () => store.set('focus', S.focus),
+    custom: () => store.set('custom', S.custom),
     boost: () => store.set('boost', S.boost),
     friendShield: () => store.set('friendShield', S.friendShield),
     signals: () => store.set('signals', S.signals),
@@ -169,33 +169,23 @@
   // Weighted picks by topic using smooth weighted round-robin with noise: random-looking order,
   // but every batch lands close to the chosen weights (so a live demo never gets an unlucky draw).
   // Never repeats any of the last 3 videos; within a topic prefers the least-recently-seen clip.
-  function generate(n, historyIds, firstTopic = null) {
-    if (S.focus && S.focus.ids.length) return generateFocus(n, historyIds);
+  // Typed topics ("ramen", "NYC") are their own buckets with their own slider, next to the six built-in ones.
+  const ck = q => 'q:' + q.toLowerCase();
+  const buckets = () => TOPICS.map(t => ({ k: t, w: topicWeight(t), ids: S.byTopic[t] }))
+    .concat(S.custom.map(c => ({ k: ck(c.q), w: WEIGHTS[c.level], ids: c.ids })));
+  function generate(n, historyIds, firstKey = null) {
     const hist = historyIds.slice(), out = [];
-    const w = Object.fromEntries(TOPICS.map(t => [t, topicWeight(t)]));
-    if (TOPICS.every(t => !w[t])) TOPICS.forEach(t => { w[t] = 1; });
-    const total = TOPICS.reduce((a, t) => a + w[t], 0);
-    const credit = Object.fromEntries(TOPICS.map(t => [t, Math.random() * w[t]]));
+    const B = buckets();
+    if (B.every(b => !b.w)) B.forEach(b => { b.w = 1; });
+    const total = B.reduce((a, b) => a + b.w, 0);
+    B.forEach(b => { b.c = Math.random() * b.w; });
     for (let k = 0; k < n; k++) {
       const recent = hist.slice(-3);
-      TOPICS.forEach(t => { credit[t] += w[t] * (0.55 + Math.random() * 0.9); });
-      const topic = k === 0 && firstTopic ? firstTopic : TOPICS.reduce((b, t) => (credit[t] > credit[b] ? t : b), TOPICS[0]);
-      credit[topic] -= total;
-      let cands = S.byTopic[topic].filter(id => !recent.includes(id));
+      B.forEach(b => { b.c += b.w * (0.55 + Math.random() * 0.9); });
+      const b = (k === 0 && firstKey && B.find(x => x.k === firstKey)) || B.reduce((x, y) => (y.c > x.c ? y : x));
+      b.c -= total;
+      let cands = b.ids.filter(id => !recent.includes(id));
       if (!cands.length) cands = S.videos.map(v => v.id).filter(id => !recent.includes(id));
-      cands = shuffle(cands).sort((a, b) => hist.lastIndexOf(a) - hist.lastIndexOf(b));
-      out.push(cands[0]); hist.push(cands[0]);
-    }
-    return out;
-  }
-  // Type a topic: only the matched videos, least-recently-seen first, no back-to-back repeats.
-  function generateFocus(n, historyIds) {
-    const ids = S.focus.ids, hist = historyIds.slice(), out = [];
-    const gap = Math.min(3, ids.length - 1);
-    for (let k = 0; k < n; k++) {
-      const recent = gap > 0 ? hist.slice(-gap) : [];
-      let cands = ids.filter(id => !recent.includes(id));
-      if (!cands.length) cands = ids.slice();
       cands = shuffle(cands).sort((a, b) => hist.lastIndexOf(a) - hist.lastIndexOf(b));
       out.push(cands[0]); hist.push(cands[0]);
     }
@@ -212,8 +202,7 @@
   }
   function buildFeed(name) {
     if (name === 'foryou') {
-      if (S.focus && S.focus.ids.length) return { name, list: generate(30, []).map(mkItem), index: 0 };
-      const isDefault = TOPICS.every(t => S.prefs[t] === 2) && !Object.keys(S.penalty).length;
+      const isDefault = TOPICS.every(t => S.prefs[t] === 2) && !Object.keys(S.penalty).length && !S.custom.length;
       const start = S.prefs.travel === MUTED ? generate(1, []) : ['travel-1'];
       let ids = isDefault ? CURATED_START.slice() : start.concat(generate(5, start));
       ids = ids.concat(generate(24, ids));
@@ -230,9 +219,9 @@
     if (f.name === 'foryou') f.list = f.list.concat(generate(20, f.list.map(i => i.id)).map(mkItem));
     else if (f.cycleIds.length) f.list = f.list.concat(cycle(f.cycleIds, 1).map(mkItem));
   }
-  function rebuildUpcoming(f, firstTopic = null) {
+  function rebuildUpcoming(f, firstKey = null) {
     const head = f.list.slice(0, f.index + 1);
-    f.list = head.concat(generate(30, head.map(i => i.id), firstTopic).map(mkItem));
+    f.list = head.concat(generate(30, head.map(i => i.id), firstKey).map(mkItem));
   }
   const upcomingTopics = (f, n = 10) => f.list.slice(f.index + 1, f.index + 1 + n).map(i => S.byId[i.id].topic);
 
@@ -852,20 +841,11 @@
   function openTune(v, from = 'menu') {
     const basis = v || currentForYouVideo();
     const draft = Object.assign({}, S.prefs);
-    const rows = TOPICS.map(t => `
-      <div class="topic-row ${basis && basis.topic === t ? 'current' : ''}" data-topic="${t}">
-        <div class="topic-top">
-          <span class="topic-ic">${ic('t_' + t)}</span>
-          <span class="topic-name">${L[t]}${basis && basis.topic === t ? '<span class="this-tag">This video</span>' : ''}</span>
-          <span class="topic-val"></span>
-          <button class="mute-btn" data-action="tune-mute" data-topic="${t}" aria-label="Mute ${L[t]}">${ic('volume', 'on')}${ic('muted', 'off')}</button>
-        </div>
-        <div class="slider" role="slider" tabindex="0" aria-label="${L[t]}" aria-valuemin="0" aria-valuemax="4" data-topic="${t}">
-          <div class="sl-track"><div class="sl-fill"></div>${[0, 1, 2, 3, 4].map(i => `<span class="sl-tick" style="left:${i * 25}%"></span>`).join('')}</div>
-          <div class="sl-thumb"></div>
-        </div>
-        <div class="sl-ends"><span>Less</span><span>More</span></div>
-      </div>`).join('');
+    const custom = S.custom.map(c => Object.assign({}, c));
+    custom.forEach(c => { draft[ck(c.q)] = c.level; });
+    const rows = TOPICS.map(t => topicRowHTML(t, L[t], ic('t_' + t), basis && basis.topic === t ? '<span class="this-tag">This video</span>' : '',
+      `<button class="mute-btn" data-action="tune-mute" data-topic="${t}" aria-label="Mute ${L[t]}">${ic('volume', 'on')}${ic('muted', 'off')}</button>`,
+      basis && basis.topic === t ? 'current' : '')).join('');
     const card = basis ? `
       <div class="basis-card">
         <img src="${basis.poster}" alt="">
@@ -892,14 +872,14 @@
           <div class="topics-title"><span>Type a topic <span class="new-pill">New</span></span></div>
           <div class="tt-box">
             <form class="tt-form" data-nodrag autocomplete="off">
-              <label class="tt-input">${ic('search')}<input type="text" placeholder="Try “ramen in NYC” or “memes”" enterkeyhint="go" maxlength="40" value="${S.focus ? esc(S.focus.q) : ''}"></label>
-              <button type="submit" class="tt-go">Show</button>
+              <label class="tt-input">${ic('search')}<input type="text" placeholder="Add a topic, like “ramen” or “NYC”" enterkeyhint="done" maxlength="40"></label>
+              <button type="submit" class="tt-go">Add</button>
             </form>
-            <p class="tt-msg">Your For You shows only these videos until you turn it off.</p>
-            <div class="tt-chips">${TT_CHIPS.map(c => `<button type="button" class="tt-chip" data-action="tt-chip" data-q="${c}">${c}</button>`).join('')}</div>
-            ${S.focus ? `<div class="tt-active"><span class="topic-ic">${ic('search')}</span><span class="grow">Showing only <b>${esc(S.focus.q)}</b></span><button type="button" data-action="focus-off">Turn off</button></div>` : ''}
+            <p class="tt-msg">${TT_MSG}</p>
+            <div class="tt-chips"></div>
           </div>
           <div class="topics-title"><span>Topics</span></div>
+          <div class="custom-rows">${custom.map(customRowHTML).join('')}</div>
           ${rows}
           <div class="topics-title"><span>Signals</span></div>
           <div class="fs-row">
@@ -918,12 +898,36 @@
       onMount: o => { wireSliders(o); wireTopicBox(o); },
       onClose: () => { if (TUNE && TUNE.sheet === o) TUNE = null; },
     });
-    TUNE = { sheet: o, draft, basis, from, ctx: CTX };
+    TUNE = { sheet: o, draft, custom, basis, from, ctx: CTX };
     refreshTune();
   }
+  function topicRowHTML(key, label, icon, tag, btn, cls = '') {
+    return `
+      <div class="topic-row ${cls}" data-topic="${esc(key)}">
+        <div class="topic-top">
+          <span class="topic-ic">${icon}</span>
+          <span class="topic-name"><span class="nm">${esc(label)}</span>${tag}</span>
+          <span class="topic-val"></span>
+          ${btn}
+        </div>
+        <div class="slider" role="slider" tabindex="0" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="4" data-topic="${esc(key)}">
+          <div class="sl-track"><div class="sl-fill"></div>${[0, 1, 2, 3, 4].map(i => `<span class="sl-tick" style="left:${i * 25}%"></span>`).join('')}</div>
+          <div class="sl-thumb"></div>
+        </div>
+        <div class="sl-ends"><span>Less</span><span>More</span></div>
+      </div>`;
+  }
+  const customRowHTML = (c, cls = '') => topicRowHTML(ck(c.q), c.q, ic('search'),
+    `<span class="this-tag yours">${c.exact} video${c.exact === 1 ? '' : 's'}</span>`,
+    `<button class="mute-btn" data-action="tt-remove" data-q="${esc(c.q)}" aria-label="Remove ${esc(c.q)}">${ic('close', 'on')}</button>`, 'custom ' + cls);
+  const tuneKeys = () => TOPICS.concat(TUNE.custom.map(c => ck(c.q)));
+  const keyLabel = k => (L[k] || (TUNE ? TUNE.custom : S.custom).find(c => ck(c.q) === k)?.q || k);
 
   function wireSliders(o) {
-    $$('.slider', o.sheet).forEach(sl => {
+    $$('.slider', o.sheet).forEach(wireSlider);
+  }
+  function wireSlider(sl) {
+    {
       const t = sl.dataset.topic;
       const track = $('.sl-track', sl);
       const valAt = x => { const r = track.getBoundingClientRect(); return Math.round(clamp((x - r.left) / r.width, 0, 1) * 4); };
@@ -946,37 +950,38 @@
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); set(clamp(TUNE.draft[t] + 1, 0, 4)); }
         if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); set(clamp(TUNE.draft[t] - 1, 0, 4)); }
       });
-    });
+    }
   }
 
   function refreshTune() {
     if (!TUNE) return;
     const { draft, sheet } = TUNE;
     const root = sheet.sheet;
-    TOPICS.forEach(t => {
-      const row = $(`.topic-row[data-topic="${t}"]`, root); if (!row) return;
+    tuneKeys().forEach(t => {
+      const row = $(`.topic-row[data-topic="${CSS.escape(t)}"]`, root); if (!row) return;
       const val = draft[t], muted = val === MUTED, pos = Math.max(0, val);
       row.classList.toggle('muted', muted);
       const lab = $('.topic-val', row);
       lab.textContent = levelName(val);
       lab.className = 'topic-val' + (muted ? ' mute' : val > 2 ? ' up' : val < 2 ? ' down' : '');
-      const mb = $('.mute-btn', row);
-      mb.classList.toggle('on', muted);
-      mb.setAttribute('aria-label', (muted ? 'Unmute ' : 'Mute ') + L[t]);
+      const mb = $('.mute-btn[data-action="tune-mute"]', row);
+      if (mb) { mb.classList.toggle('on', muted); mb.setAttribute('aria-label', (muted ? 'Unmute ' : 'Mute ') + L[t]); }
       $('.sl-fill', row).style.width = (muted ? 0 : pos * 25) + '%';
       $('.sl-thumb', row).style.left = `calc(12px + (100% - 24px) * ${pos / 4})`;
       $$('.sl-tick', row).forEach((tk, i) => tk.classList.toggle('filled', !muted && i <= val));
       const sl = $('.slider', row);
       sl.setAttribute('aria-valuenow', pos); sl.setAttribute('aria-valuetext', levelName(val));
     });
-    $('[data-action="tune-save"]', root).disabled = TOPICS.every(t => draft[t] === S.prefs[t]);
-    $('[data-action="tune-reset"]', root).disabled = TOPICS.every(t => draft[t] === 2);
+    const sameCustom = TUNE.custom.length === S.custom.length && S.custom.every(c => draft[ck(c.q)] === c.level);
+    $('[data-action="tune-save"]', root).disabled = sameCustom && TOPICS.every(t => draft[t] === S.prefs[t]);
+    $('[data-action="tune-reset"]', root).disabled = !TUNE.custom.length && TOPICS.every(t => draft[t] === 2);
+    renderTopicChips(root);
   }
 
-  function tuneMessage(p) {
+  function tuneMessage(p, keys) {
     const join = a => a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' & ' + a[a.length - 1];
-    const more = TOPICS.filter(t => p[t] > 2).sort((a, b) => p[b] - p[a]).map(t => L[t]);
-    const less = TOPICS.filter(t => p[t] < 2 && p[t] !== MUTED).sort((a, b) => p[a] - p[b]).map(t => L[t]);
+    const more = keys.filter(t => p[t] > 2).sort((a, b) => p[b] - p[a]).map(keyLabel);
+    const less = keys.filter(t => p[t] < 2 && p[t] !== MUTED).sort((a, b) => p[a] - p[b]).map(keyLabel);
     const muted = TOPICS.filter(t => p[t] === MUTED).map(t => L[t]);
     if (!more.length && !less.length && !muted.length) return 'Got it — your For You feed is back to default.';
     const parts = [];
@@ -989,16 +994,19 @@
   async function saveTune() {
     if (!TUNE) return;
     const old = Object.assign({}, S.prefs), draft = Object.assign({}, TUNE.draft);
+    S.custom.forEach(c => { old[ck(c.q)] = c.level; });
+    const keys = tuneKeys();
     const changed = TOPICS.filter(t => draft[t] !== old[t]);
-    S.prefs = draft; persist.prefs();
+    S.prefs = Object.fromEntries(TOPICS.map(t => [t, draft[t]])); persist.prefs();
+    S.custom = TUNE.custom.map(c => Object.assign({}, c, { level: draft[ck(c.q)] })); persist.custom();
     changed.forEach(t => delete S.penalty[t]); persist.penalty();
     S.flags.tuneUsed = true; persist.flags();
     closeAllSheets();
 
     const f = S.feeds.foryou;
     const before = upcomingTopics(f);
-    const ups = TOPICS.filter(t => draft[t] > 2).sort((a, b) => (draft[b] - draft[a]) || ((draft[b] - old[b]) - (draft[a] - old[a])));
-    const first = ups.find(t => draft[t] > old[t]) || ups[0] || null;
+    const ups = keys.filter(t => draft[t] > 2).sort((a, b) => (draft[b] - draft[a]) || ((draft[b] - (old[b] ?? 2)) - (draft[a] - (old[a] ?? 2))));
+    const first = ups.find(t => draft[t] > (old[t] ?? 2)) || ups[0] || null;
     rebuildUpcoming(f, first);
     S.lastMix = { before, after: upcomingTopics(f) };
     store.set('lastMix', S.lastMix);
@@ -1007,7 +1015,7 @@
     if (S.tab === 'foryou') renderFeed();
     if (!$('#demoPanel').hidden) renderDemoPanel();
     if (onForYou) await shimmer();
-    toast(tuneMessage(draft), { ms: 2600 });
+    toast(tuneMessage(draft, keys), { ms: 2600 });
   }
 
   async function shimmer() {
@@ -1019,9 +1027,12 @@
   }
 
   /* =========================================================
-     Type a topic (focus the feed on one thing until turned off)
+     Type a topic: each one becomes its own slider row
      ========================================================= */
   const TT_CHIPS = ['ramen', 'memes', 'NYC', 'pizza', 'Tokyo', 'dogs', 'boxing'];
+  const TT_MAX = 5;
+  const TT_MSG = 'Add your own topics. Each one gets its own slider below, so you choose how much of it you see.';
+  const sameQ = (a, b) => a.toLowerCase() === b.toLowerCase();
   function focusMatches(q) {
     const exact = matchVideos(q);
     if (!exact.length) return null;
@@ -1034,52 +1045,59 @@
     }
     return { q: q.trim(), ids, exact: exact.length, related };
   }
-  function updateFocusBanner() {
-    const on = !!S.focus && S.tab === 'foryou';
-    const b = $('#focusBanner');
-    b.hidden = !on;
-    app.classList.toggle('focus-on', on);
-    if (on) $('b', b).textContent = S.focus.q;
+  function renderTopicChips(root) {
+    const box = $('.tt-chips', root); if (!box) return;
+    box.innerHTML = TT_CHIPS.map(c => {
+      const on = TUNE.custom.some(x => sameQ(x.q, c));
+      return `<button type="button" class="tt-chip${on ? ' on' : ''}" data-action="tt-chip" data-q="${esc(c)}">${on ? ic('check') : ic('plus')}${esc(c)}</button>`;
+    }).join('');
   }
-  async function applyFocus(q) {
+  function ttMsg(root, text) {
+    const msg = $('.tt-msg', root);
+    msg.classList.toggle('err', !!text);
+    msg.textContent = text || TT_MSG;
+  }
+  function addCustomTopic(q) {
+    if (!TUNE) return false;
+    const root = TUNE.sheet.sheet;
+    const have = TUNE.custom.find(c => sameQ(c.q, q));
+    if (have) { flashRow(ck(have.q)); return true; }
+    if (TUNE.custom.length >= TT_MAX) { ttMsg(root, `You can add up to ${TT_MAX} of your own topics.`); return false; }
     const m = focusMatches(q);
-    if (!m) return false;
-    S.focus = m; persist.focus();
-    closeAllSheets();
-    while (overlayStack.length) popScreen();
-    if (S.nav !== 'home') switchNav('home');
-    if (S.tab !== 'foryou') switchTab('foryou');
-    const f = S.feeds.foryou;
-    rebuildUpcoming(f);
-    renderFeed();
-    updateFocusBanner();
-    if (!$('#demoPanel').hidden) renderDemoPanel();
-    await shimmer();
-    go(1);
-    toast(`Showing only “${m.q}”${m.related ? ' + related videos' : ''}. Tap ✕ at the top to turn it off.`, { ms: 2800 });
+    if (!m) { ttMsg(root, `No videos match “${q}” yet. Try one of these:`); return false; }
+    const c = { q: m.q, ids: m.ids, exact: m.exact, related: m.related, level: 3 };
+    TUNE.custom.push(c);
+    TUNE.draft[ck(c.q)] = c.level;
+    const box = $('.custom-rows', root);
+    box.insertAdjacentHTML('beforeend', customRowHTML(c, 'pop'));
+    wireSlider($('.slider', box.lastElementChild));
+    ttMsg(root);
+    vibrate(8); refreshTune();
     return true;
   }
-  function focusOff() {
-    if (!S.focus) return;
-    S.focus = null; persist.focus();
-    const f = S.feeds.foryou;
-    rebuildUpcoming(f);
-    if (S.tab === 'foryou') renderFeed();
-    updateFocusBanner();
-    $$('.tt-active').forEach(e => e.remove());
-    if (!$('#demoPanel').hidden) renderDemoPanel();
-    toast('Back to your normal For You');
+  function removeCustomTopic(q) {
+    if (!TUNE) return;
+    const c = TUNE.custom.find(x => sameQ(x.q, q)); if (!c) return;
+    TUNE.custom = TUNE.custom.filter(x => x !== c);
+    delete TUNE.draft[ck(c.q)];
+    const row = $(`.topic-row[data-topic="${CSS.escape(ck(c.q))}"]`, TUNE.sheet.sheet);
+    if (row) row.remove();
+    ttMsg(TUNE.sheet.sheet);
+    vibrate(6); refreshTune();
+  }
+  function flashRow(key) {
+    const row = $(`.topic-row[data-topic="${CSS.escape(key)}"]`, TUNE.sheet.sheet); if (!row) return;
+    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
   }
   function wireTopicBox(o) {
     const form = $('.tt-form', o.sheet); if (!form) return;
-    const input = $('input', form), msg = $('.tt-msg', o.sheet);
-    form.addEventListener('submit', async e => {
+    const input = $('input', form);
+    form.addEventListener('submit', e => {
       e.preventDefault();
       const q = input.value.trim();
       if (!q) { input.focus(); return; }
-      input.blur();
-      const ok = await applyFocus(q);
-      if (!ok) { msg.classList.add('err'); msg.textContent = `No videos match “${q}” yet. Try one of these:`; }
+      if (addCustomTopic(q)) input.value = '';
     });
   }
 
@@ -1094,7 +1112,7 @@
   function addSignal(topic, mult, text, kind) {
     S.boost[topic] = +Math.min(3, (S.boost[topic] ?? 1) * mult).toFixed(2); persist.boost();
     const f = S.feeds.foryou;
-    if (f && !S.focus) { rebuildUpcoming(f); if (S.tab === 'foryou') renderFeed(); }
+    if (f) { rebuildUpcoming(f); if (S.tab === 'foryou') renderFeed(); }
     logSignal(text, kind);
   }
   function onShare(v) {
@@ -1654,7 +1672,6 @@
     if (!S.feeds[name]) S.feeds[name] = buildFeed(name);
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
     moveUnderline(true);
-    updateFocusBanner();
     dismissCoach();
     renderFeed();
   }
@@ -1691,8 +1708,8 @@
       <div class="dp-queue">${nowT.map(t => `<span style="background:${TOPIC_COLOR[t]}" title="${L[t]}">${L[t][0]}</span>`).join('')}</div>
       <div class="dp-sec">Your settings</div>
       <div class="dp-chips">${TOPICS.map(t => `<span class="${S.prefs[t] > 2 ? 'up' : S.prefs[t] < 2 ? 'down' : ''}">${L[t]}: ${levelName(S.prefs[t])}${(S.boost[t] ?? 1) > 1 ? ` · ×${S.boost[t]}` : ''}</span>`).join('')}</div>
-      <div class="dp-sec">Type a topic</div>
-      <div class="dp-chips">${S.focus ? `<span class="up">“${esc(S.focus.q)}” · ${S.focus.exact} match${S.focus.exact === 1 ? '' : 'es'}${S.focus.related ? ` + ${S.focus.related} related` : ''}</span>` : '<span>Off</span>'}</div>
+      <div class="dp-sec">Your topics</div>
+      <div class="dp-chips">${S.custom.length ? S.custom.map(c => `<span class="${c.level > 2 ? 'up' : c.level < 2 ? 'down' : ''}">“${esc(c.q)}”: ${levelName(c.level)} · ${c.exact} video${c.exact === 1 ? '' : 's'}${c.related ? ` + ${c.related} related` : ''}</span>`).join('') : '<span>None yet</span>'}</div>
       <div class="dp-sec">Friend Shield · ${S.friendShield ? 'On' : 'Off'}</div>
       <div class="dp-log">${S.signals.length ? S.signals.map(x => `<div class="dp-ev ${x.kind}">${esc(x.text)}</div>`).join('') : '<div class="dp-ev">No signals yet. Share a video, or open one a friend sent you in Inbox.</div>'}</div>
       <div class="dp-actions"><button data-action="demo-close">Close</button><button class="danger" data-action="demo-reset">Reset demo</button></div>
@@ -1724,8 +1741,8 @@
     creator: el => { friendEngaged(slideFromEl(el), 'searched for more like'); const u = el.dataset.user || ctxFromEl(el).v.username; openCreator(u); },
     sound: el => { friendEngaged(slideFromEl(el), 'searched for more like'); openSearch(ctxFromEl(el).v.sound); },
     hashtag: el => { friendEngaged(slideFromEl(el), 'searched for more like'); openSearch('#' + el.dataset.tag); },
-    'tt-chip': el => { const input = $('.tt-form input', el.closest('.sheet')); if (!input) return; input.value = el.dataset.q; input.form.requestSubmit(); },
-    'focus-off': () => focusOff(),
+    'tt-chip': el => { const c = TUNE && TUNE.custom.find(x => sameQ(x.q, el.dataset.q)); if (c) removeCustomTopic(c.q); else addCustomTopic(el.dataset.q); },
+    'tt-remove': el => removeCustomTopic(el.dataset.q),
     'fs-toggle': () => setFriendShield(!S.friendShield),
     repost: el => toggleRepost(ctxFromEl(el).v.id),
     'caption-toggle': el => { const s = slideFromEl(el); if (!s) return; s.expanded = !s.expanded; fitCaption(s); },
@@ -1797,7 +1814,12 @@
       else { TUNE.prev[t] = TUNE.draft[t]; TUNE.draft[t] = MUTED; }
       vibrate(8); refreshTune();
     },
-    'tune-reset': () => { if (!TUNE) return; TOPICS.forEach(t => { TUNE.draft[t] = 2; }); refreshTune(); },
+    'tune-reset': () => {
+      if (!TUNE) return;
+      TOPICS.forEach(t => { TUNE.draft[t] = 2; });
+      TUNE.custom.slice().forEach(c => removeCustomTopic(c.q));
+      refreshTune();
+    },
     'tune-save': () => saveTune(),
     'basis-step': el => {
       if (!TUNE || !TUNE.basis) return;
@@ -1969,7 +1991,6 @@
     S.feeds.foryou = buildFeed('foryou');
     fit();
     renderFeed();
-    updateFocusBanner();
     showUnmuteHint();
     updateBadge();
     requestAnimationFrame(progressLoop);

@@ -783,23 +783,16 @@ div.a-row[data-action], div.l-row[data-action] { cursor: pointer; }
 .tt-msg { margin: 8px 0 0; font-size: 13px; line-height: 18px; color: var(--ink2); }
 .tt-msg.err { color: var(--red); }
 .tt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.tt-chip { height: 30px; padding: 0 12px; border-radius: 4px; background: var(--sheet); color: var(--ink); font-size: 14px; font-weight: 500; }
+.tt-chip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px; border-radius: 4px; background: var(--sheet); color: var(--ink); font-size: 14px; font-weight: 500; }
 .tt-chip:active { background: #E3E3E5; }
-.tt-active { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 0 2px; font-size: 15px; box-shadow: inset 0 .5px 0 var(--line); }
-.tt-active .topic-ic i { width: 16px; height: 16px; }
-.tt-active .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tt-active button { color: var(--red); font-size: 15px; font-weight: 600; }
-.focus-banner { position: absolute; z-index: 11; top: calc(var(--sat) + 50px); left: 50%; transform: translateX(-50%); max-width: 80%;
-  display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 12px; border-radius: 16px;
-  background: rgba(0, 0, 0, .45); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  color: #fff; font-size: 14px; font-weight: 500; animation: fadeIn .3s; transition: opacity .18s; }
-.focus-banner > i { width: 15px; height: 15px; flex: none; }
-.focus-banner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.focus-banner b { font-weight: 700; }
-.focus-banner button { flex: none; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, .18); }
-.focus-banner button i { width: 13px; height: 13px; }
-.focus-on .unmute-hint { top: calc(var(--sat) + 92px); }
-.menu-open .focus-banner, .clear-display .focus-banner, .scrubbing .focus-banner { opacity: 0; pointer-events: none; }
+.tt-chip.on { background: rgba(254, 44, 85, .1); color: var(--red); box-shadow: inset 0 0 0 1px rgba(254, 44, 85, .35); }
+.tt-chip i { width: 14px; height: 14px; }
+.topic-row.custom .topic-ic i { width: 16px; height: 16px; }
+.topic-row.custom .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic-row.custom .topic-name { min-width: 0; }
+.this-tag.yours { background: var(--sheet); color: var(--ink2); font-weight: 500; white-space: nowrap; }
+.topic-row.pop { animation: rowPop .45s cubic-bezier(.2, .9, .3, 1.2), rowFlash 1.1s ease; }
+@keyframes rowPop { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
 
 /* ---------- Friend Shield (native settings row) ---------- */
 .fs-row { padding: 12px 20px 16px; }
